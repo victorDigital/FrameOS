@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+platform_profile=/sys/firmware/acpi/platform_profile
+platform_profile_choices=/sys/firmware/acpi/platform_profile_choices
+boost=/sys/devices/system/cpu/cpufreq/boost
+
+if [[ -w "$platform_profile" ]] &&
+	grep -qw low-power "$platform_profile_choices"; then
+	printf 'low-power\n' >"$platform_profile"
+fi
+
+if [[ -w "$boost" ]]; then
+	printf '0\n' >"$boost"
+fi
+
+for policy in /sys/devices/system/cpu/cpufreq/policy*; do
+	[[ -d "$policy" ]] || continue
+	minimum_frequency=$(<"$policy/cpuinfo_min_freq")
+	printf '%s\n' "$minimum_frequency" >"$policy/scaling_min_freq"
+	printf '%s\n' "$minimum_frequency" >"$policy/scaling_max_freq"
+	printf 'powersave\n' >"$policy/scaling_governor"
+done

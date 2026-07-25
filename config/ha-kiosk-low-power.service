@@ -1,0 +1,13 @@
+[Unit]
+Description=Low-power thermal profile for the picture frame
+After=systemd-modules-load.service
+Before=getty@tty1.service
+ConditionPathExists=/sys/devices/system/cpu/cpufreq
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ha-kiosk-low-power
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -24,6 +24,7 @@ fi
 /usr/bin/xrandr \
   --output "$KIOSK_OUTPUT" \
   --mode "$KIOSK_MODE" \
+  --rate "$KIOSK_REFRESH_RATE" \
   --rotate "$KIOSK_ROTATION" \
   --primary
 

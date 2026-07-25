@@ -9,6 +9,7 @@ Deployment records:
 - [Phase 2 host baseline](docs/deployments/2026-07-25-phase-2-host-state.md)
 - [Kiosk runtime and Home Assistant deployment](docs/deployments/2026-07-25-kiosk-runtime-and-ha.md)
 - [Branded boot and loading experience](docs/deployments/2026-07-25-boot-polish.md)
+- [Low-power thermal tuning](docs/deployments/2026-07-25-low-power-thermal-tuning.md)
 
 ## Custom frame pages
 
