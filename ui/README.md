@@ -2,7 +2,7 @@
 
 This workspace is for standalone web pages designed to be rendered full-screen on the picture frame. It exists for experiences that are too specialized, visual, or technically involved to build comfortably inside Home Assistant.
 
-Initial ideas include:
+Experiences include:
 
 - An analog clock designed as a full-screen visual object.
 - A digital-art gallery with its own presentation, transitions, and media handling.
@@ -25,9 +25,11 @@ The kiosk host does not serve this project. Host control, MQTT discovery, screen
 
 ## Current status
 
-The first frame experience is implemented at `/clock`. It is a full-screen live analog clock with a black and graphite face, a rectangular perimeter, responsive numerals and ticks, and fixed-width hands whose lengths adapt to their angle and the current viewport.
+The analog clock is implemented at `/clock`. It is a full-screen live clock with a black and graphite face, a rectangular perimeter, responsive numerals and ticks, and fixed-width hands whose lengths adapt to their angle and the current viewport.
 
 The clock is designed to remain balanced across portrait, landscape, square, unusually tall, and ultrawide displays. The default page remains the SvelteKit placeholder, and no hosting destination has been selected.
+
+The gallery is implemented at `/gallery`. It loads a random public-domain modern painting from the Art Institute of Chicago on page load and replaces it every 30 minutes, uses the museum's IIIF image service for high-resolution delivery, and presents the current time, date, work title, date, and artist as an unobtrusive full-screen composition.
 
 ## Display assumptions
 
