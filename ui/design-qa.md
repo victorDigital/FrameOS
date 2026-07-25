@@ -2,60 +2,75 @@
 
 ## Comparison target
 
-- Source visual truth: `/Users/vidigi/.codex/generated_images/019f994f-0c24-7b93-9ddc-ccc77188dd0b/call_xCoJc4nU4FHA5x0rGlWJd6d3.png`
+- Selected visual truth: `/Users/vidigi/.codex/generated_images/019f994f-0c24-7b93-9ddc-ccc77188dd0b/call_GD4zrlZ5X53y3hXyvLCS0y3R.png`
 - Implementation: `http://localhost:5173/clock?preview=10:08:36`
-- Implementation screenshot: `/Users/vidigi/github/pictureframe-next/ui/design-qa/implementation-portrait.png`
-- Combined comparison: `/Users/vidigi/github/pictureframe-next/ui/design-qa/comparison-portrait.png`
-- Responsive evidence: `/Users/vidigi/github/pictureframe-next/ui/design-qa/responsive-contact-sheet.png`
-- Rounded-corner annotation evidence: `/Users/vidigi/github/pictureframe-next/ui/design-qa/annotation-corner-fix-browser.png`
-- State: frozen at 10:08:36 for a like-for-like hand-position comparison
+- Primary device screenshot: `/Users/vidigi/github/pictureframe-next/ui/design-qa/engraved-rail-portrait.png`
+- Same-aspect implementation screenshot: `/Users/vidigi/github/pictureframe-next/ui/design-qa/engraved-rail-ultrawide.png`
+- Full-view comparison: `/Users/vidigi/github/pictureframe-next/ui/design-qa/engraved-rail-comparison.png`
+- Focused perimeter comparison: `/Users/vidigi/github/pictureframe-next/ui/design-qa/engraved-rail-perimeter-comparison.png`
+- Responsive evidence: `/Users/vidigi/github/pictureframe-next/ui/design-qa/engraved-rail-responsive-contact-sheet.png`
+- Entry-animation evidence: `/Users/vidigi/github/pictureframe-next/ui/design-qa/entry-animation-contact-sheet.png`
+- Reduced-motion evidence: `/Users/vidigi/github/pictureframe-next/ui/design-qa/entry-reduced-motion.png`
+- State: frozen at 10:08:36; the date complication uses the current local date.
 
 ## Capture normalization
 
-- Source pixels: 1024 × 1536.
-- Implementation CSS viewport: 1024 × 1536.
-- Implementation canvas pixels: 1024 × 1536.
-- Density: compared at 1:1 pixels with no downsampling.
-- The implementation evidence combines the browser-rendered transparent canvas frame with the exact deployed background asset using its CSS `cover` crop. Browser inspection confirmed the main and canvas both measured 1024 × 1536 CSS pixels with no page overflow.
-- The full-view comparison places the source and implementation side by side at equal size.
-- No focused crop was necessary because the full-size comparison keeps the numerals, perimeter ticks, center pin, hand widths, and background texture clearly readable.
+- Selected source pixels: 2048 × 768.
+- Source normalized to 1920 × 720, preserving its exact 8:3 aspect ratio.
+- Same-aspect implementation CSS viewport and screenshot: 1920 × 720 at device pixel ratio 1.
+- Primary rotated-laptop CSS viewport and screenshot: 752 × 1128 at device pixel ratio 1. This represents the deployed 1504 × 2256 portrait desktop at the configured 2x Chromium scaling.
+- The full-view comparison places the normalized source and same-aspect implementation side by side.
+- The focused comparison uses equal 1920 × 240 crops of the top perimeter, keeping the rail, numerals, tick gap, typography, and rounded corners legible.
 
 ## Findings
 
-- Fonts and typography: the larger second-pass numerals now carry the source hierarchy while retaining a thin, timeless system-sans treatment. The generated source's inconsistent warped glyphs were not reproduced; consistent readable numerals are an acceptable P3 variation.
-- Spacing and layout rhythm: the rounded rectangular perimeter, centered pivot, numeral inset, and tick rhythm remain balanced at portrait, square, landscape, narrow portrait, and ultrawide sizes.
-- Colors and visual tokens: the implementation matches the source's black edges, restrained graphite center, warm ivory markings, and muted red second hand.
-- Image quality and asset fidelity: the generated matte-black texture is sharp, centered, and uses a cover crop at every aspect ratio. There are no placeholders or stretched source screenshots.
-- Copy and content: all twelve hour numerals are present and correctly ordered. There is no extraneous UI copy.
-- Interaction and accessibility: the default route uses live local time with smooth hand movement; `?preview=10:08:36` provides a deterministic comparison state. The clock exposes an updating accessible time label.
+- Fonts and typography: all dial text uses the bundled Instrument Serif 400 web font. Numeral scale, optical centering, and warm-ivory hierarchy are consistent across layouts. The smaller date and month labels use the same face at reduced opacity.
+- Spacing and layout rhythm: numerals interrupt one rounded perimeter rail instead of competing with a second marker system. Each minute tick sits fully inside the dial with a responsive gap from the rail. The 2:3 portrait composition has balanced top, side, corner, and bottom spacing with no overlap or clipping.
+- Colors and visual tokens: the implementation preserves the selected graphite center, black edges, warm ivory rail and markings, ivory fixed-width hands, and restrained red second hand.
+- Image quality and asset fidelity: the existing matte-black background asset remains sharp and cover-cropped without distortion. No selected visual asset was replaced by a placeholder.
+- Copy and content: all twelve hour numerals are present and correctly ordered. The current abbreviated month and day are split around 6 as a quiet perimeter complication, an intentional extension requested after the selected image.
+- Interaction and accessibility: live local time and date update continuously. `?preview=10:08:36` provides a deterministic hand state. The accessible clock label includes the rendered time, day, and month.
 
 ## Comparison history
 
-1. First pass: P2 — numerals were visibly smaller and lighter than the approved source.
-2. Fix: increased the responsive numeral scale from 7.2% to 9% of the shortest viewport side while preserving minimum and maximum bounds.
-3. Second pass: the revised 1024 × 1536 comparison has no actionable P0, P1, or P2 mismatch. The fixed-width hands intentionally replace the source's tapered treatment per the user's direction.
-4. Browser annotation: P2 — diagonal tick marks could cross the rounded perimeter because their endpoints used an ordinary rectangular intersection.
-5. Fix: tick endpoints now intersect the actual rounded rectangle before applying their inward spacing. Post-fix browser and responsive captures show all tick caps contained by the border.
+1. The previous dial placed numerals inside an independent minute scale, producing two unrelated perimeter systems.
+2. The selected engraved-rail direction moved numerals onto the rail, cut clean gaps around their measured glyph bounds, and tied the minute marks to the same rounded-rectangle geometry.
+3. The first implementation centered ticks across the rail. The ticks were moved fully inside the dial.
+4. The rail and ticks were initially too light relative to the selected source. Both weights were increased together.
+5. The ticks initially touched the rail after moving inward. A responsive 3–9 px visual gap now separates each tick cap from the rail.
+6. The hour and minute counter-tails were reduced beneath the center pin, removing the visible crossing without changing their fixed-width geometry.
+7. The final full-view and focused comparisons show no remaining actionable P0, P1, or P2 mismatch. The date complication is the only intentional source extension.
 
 ## Responsive verification
 
-- 1024 × 1536 portrait
+- 752 × 1128 deployed portrait target
 - 1024 × 1024 square
 - 1536 × 1024 landscape
+- 1920 × 720 ultrawide source-match viewport
 - 390 × 844 narrow portrait
-- 1920 × 720 ultrawide
 
-At every size, the dial and typography derive from the live viewport. Each hand intersects a viewport-derived inner rectangle, so its length changes with angle while its stroke width remains constant from pivot to endpoint.
+Every layout derives the rail, rounded corners, numeral positions, tick lengths, tick gap, date complication, hand endpoints, and stroke widths from the live viewport. No tested viewport has document overflow.
+
+## Entry-animation verification
+
+- 0 ms: fully black first frame.
+- 850 ms: graphite atmosphere, rail, and inner tick rhythm begin to surface.
+- 2000 ms: numerals have settled into the rail and the ivory hands have extended from the center pin.
+- 3100 ms: the red second hand and split date complication are present while final contrast continues to settle.
+- 4150 ms: the face has reached its complete resting state.
+- Svelte `Tween` drives the deterministic 4000 ms canvas timeline. Svelte fade transitions reveal the background atmosphere and dismiss the black curtain.
+- `prefers-reduced-motion: reduce` bypasses the four-second choreography, removes the curtain within the first post-load frame, and renders the resting face immediately.
 
 ## Runtime verification
 
-- Primary behavior tested: live time rendering, deterministic preview state, and resize-driven redraw.
+- Primary behavior tested: live rendering, deterministic preview state, four-second page-load entrance, date and month rendering, resize-driven redraw, and accessible labeling.
 - Browser console errors and warnings: none.
 - Page title: `Clock`.
-- Page overflow: none.
+- Page overflow: none at all five tested sizes.
+- Static validation: formatting, Svelte diagnostics, lint, and production build all pass.
 
 ## Follow-up polish
 
-- P3: a bundled display font could push the numerals closer to the mockup's contour typography if that becomes preferable to the current restrained system-sans face.
+- P3: the selected generated source uses a slightly heavier hour hand. The implementation keeps the current hand weight because the current refinement request was scoped to the perimeter and the existing hands remain clear on the primary portrait display.
 
 final result: passed

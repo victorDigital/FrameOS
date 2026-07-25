@@ -2,7 +2,7 @@
 @plugin '@tailwindcss/typography';
 
 :root {
-	font-family: 'Helvetica Neue', 'Avenir Next', 'Segoe UI', sans-serif;
+	font-family: 'Instrument Serif', serif;
 	color: #f6f2e9;
 	background: #000;
 	font-synthesis: none;
