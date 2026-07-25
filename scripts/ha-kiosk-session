@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+/usr/local/bin/ha-kiosk-apply-display
+/usr/bin/xsetroot -solid '#000000'
+/usr/bin/unclutter -idle 0 -root &
+/usr/bin/openbox-session &
+exec /usr/local/bin/ha-kiosk-browser

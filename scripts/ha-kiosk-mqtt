@@ -1,0 +1,478 @@
+#!/usr/bin/env python3
+
+import configparser
+import json
+import logging
+import os
+import re
+import signal
+import subprocess
+import threading
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import paho.mqtt.client as mqtt
+
+VERSION = "1.1.0"
+CONFIG_PATH = os.environ.get("HA_KIOSK_MQTT_CONFIG", "/etc/ha-kiosk-mqtt.conf")
+STATE_DIR = Path("/home/kiosk/.local/state/ha-kiosk")
+URL_FILE = STATE_DIR / "current-url"
+BRIGHTNESS_FILE = STATE_DIR / "brightness"
+DISPLAYCTL = "/usr/local/bin/ha-kiosk-displayctl"
+NAVIGATE = "/usr/local/bin/ha-kiosk-navigate"
+DEVICE_ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+
+class AgentConfig:
+    def __init__(self, path):
+        parser = configparser.ConfigParser(interpolation=None)
+        if not parser.read(path):
+            raise RuntimeError(f"Unable to read {path}")
+
+        self.host = parser.get("broker", "host")
+        self.port = parser.getint("broker", "port", fallback=1883)
+        self.username = parser.get("broker", "username")
+        self.password_file = Path(parser.get("broker", "password_file"))
+        self.keepalive = parser.getint("broker", "keepalive", fallback=60)
+        self.discovery_prefix = parser.get("broker", "discovery_prefix", fallback="homeassistant")
+        self.device_id = parser.get("device", "id")
+        self.device_name = parser.get("device", "name")
+        self.base_topic = parser.get("device", "base_topic").rstrip("/")
+        self.screens_file = Path(parser.get("device", "screens_file"))
+
+        if not DEVICE_ID_PATTERN.fullmatch(self.device_id):
+            raise RuntimeError("device.id contains unsupported characters")
+
+        self.node_id = f"frame_{self.device_id.replace('-', '_')}"
+        self.password = self.password_file.read_text(encoding="utf-8").strip()
+        self.screens = self._load_screens()
+
+    def _load_screens(self):
+        raw = json.loads(self.screens_file.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict) or not raw:
+            raise RuntimeError("screens file must contain a nonempty object")
+
+        screens = {}
+        for name, url in raw.items():
+            if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", name):
+                raise RuntimeError(f"Invalid screen name: {name}")
+            if name == "custom":
+                raise RuntimeError("Screen name custom is reserved")
+            screens[name] = validate_url(url)
+        return screens
+
+
+def validate_url(value):
+    if not isinstance(value, str):
+        raise ValueError("URL must be text")
+    value = value.strip()
+    if len(value) > 255 or any(character.isspace() or ord(character) < 32 for character in value):
+        raise ValueError("URL must be no more than 255 characters and contain no whitespace or controls")
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("URL must use http or https and include a host")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("Credentials are not permitted in URLs")
+    return value
+
+
+def parse_brightness(value):
+    text = str(value).strip()
+    if len(text) > 12 or not re.fullmatch(r"[0-9]+(?:\.0+)?", text):
+        raise ValueError("brightness must be an integer")
+    return max(5, min(100, int(text.split(".", 1)[0])))
+
+
+def decode_payload(raw, field=None):
+    value = raw.strip()
+    try:
+        decoded = json.loads(value)
+    except json.JSONDecodeError:
+        return value
+    if field and isinstance(decoded, dict):
+        return decoded.get(field)
+    return decoded
+
+
+class KioskMqttAgent:
+    def __init__(self, config):
+        self.config = config
+        self.connected = threading.Event()
+        self.stopping = threading.Event()
+        self.client = self._create_client()
+
+    def _create_client(self):
+        client_id = f"pictureframe-next-{self.config.device_id}"
+        if hasattr(mqtt, "CallbackAPIVersion"):
+            client = mqtt.Client(
+                mqtt.CallbackAPIVersion.VERSION1,
+                client_id=client_id,
+                protocol=mqtt.MQTTv311,
+                clean_session=True,
+            )
+        else:
+            client = mqtt.Client(client_id=client_id, protocol=mqtt.MQTTv311, clean_session=True)
+
+        client.username_pw_set(self.config.username, self.config.password)
+        client.will_set(self.topic("availability"), "offline", qos=1, retain=True)
+        client.reconnect_delay_set(min_delay=1, max_delay=60)
+        client.on_connect = self.on_connect
+        client.on_disconnect = self.on_disconnect
+        client.on_message = self.on_message
+        return client
+
+    def topic(self, suffix):
+        return f"{self.config.base_topic}/{suffix}"
+
+    def command_topic(self, suffix):
+        return self.topic(f"cmd/{suffix}")
+
+    def device(self):
+        return {
+            "identifiers": [self.config.node_id],
+            "name": self.config.device_name,
+            "manufacturer": "Pictureframe Next",
+            "model": "minimal-xorg-kiosk",
+            "sw_version": VERSION,
+        }
+
+    def origin(self):
+        return {"name": "pictureframe-next", "sw_version": VERSION}
+
+    def publish(self, topic, payload, retain=True, qos=1):
+        if not self.connected.is_set():
+            return
+        self.client.publish(topic, payload, qos=qos, retain=retain)
+
+    def publish_json(self, topic, payload, retain=True):
+        self.publish(topic, json.dumps(payload, separators=(",", ":"), ensure_ascii=False), retain=retain)
+
+    def discovery_topic(self, component, object_id):
+        return f"{self.config.discovery_prefix}/{component}/{self.config.node_id}/{object_id}/config"
+
+    def publish_component(self, component, object_id, payload):
+        common = {
+            "availability": [{"topic": self.topic("availability")}],
+            "device": self.device(),
+            "origin": self.origin(),
+        }
+        self.publish_json(self.discovery_topic(component, object_id), {**payload, **common})
+
+    def publish_discovery(self):
+        options = list(self.config.screens)
+        if "custom" not in options:
+            options.append("custom")
+
+        self.publish_component(
+            "select",
+            "current_screen",
+            {
+                "name": "Current screen",
+                "command_topic": self.command_topic("screen"),
+                "state_topic": self.topic("active_screen"),
+                "options": options,
+                "unique_id": f"{self.config.node_id}_current_screen",
+            },
+        )
+        self.publish_component(
+            "text",
+            "url",
+            {
+                "name": "URL",
+                "command_topic": self.command_topic("url"),
+                "state_topic": self.topic("url"),
+                "mode": "text",
+                "min": 1,
+                "max": 255,
+                "pattern": "https?://.+",
+                "default_entity_id": f"text.picture_frame_{self.config.device_id.replace('-', '_')}_url",
+                "unique_id": f"{self.config.node_id}_url",
+            },
+        )
+        self.publish_component(
+            "sensor",
+            "active_screen",
+            {
+                "name": "Active screen",
+                "state_topic": self.topic("active_screen"),
+                "unique_id": f"{self.config.node_id}_active_screen",
+            },
+        )
+        self.publish_component(
+            "sensor",
+            "version",
+            {
+                "name": "Version",
+                "state_topic": self.topic("version"),
+                "entity_category": "diagnostic",
+                "unique_id": f"{self.config.node_id}_version",
+            },
+        )
+        self.publish_component(
+            "sensor",
+            "uptime",
+            {
+                "name": "Uptime",
+                "state_topic": self.topic("uptime"),
+                "device_class": "duration",
+                "unit_of_measurement": "s",
+                "state_class": "measurement",
+                "entity_category": "diagnostic",
+                "unique_id": f"{self.config.node_id}_uptime",
+            },
+        )
+        self.publish_component(
+            "binary_sensor",
+            "kiosk_running",
+            {
+                "name": "Kiosk running",
+                "state_topic": self.topic("kiosk_running"),
+                "payload_on": "true",
+                "payload_off": "false",
+                "device_class": "running",
+                "entity_category": "diagnostic",
+                "default_entity_id": (
+                    f"binary_sensor.picture_frame_{self.config.device_id.replace('-', '_')}_kiosk_running"
+                ),
+                "unique_id": f"{self.config.node_id}_kiosk_running",
+            },
+        )
+        self.publish_component(
+            "number",
+            "brightness",
+            {
+                "name": "Brightness",
+                "command_topic": self.command_topic("brightness"),
+                "state_topic": self.topic("brightness"),
+                "min": 5,
+                "max": 100,
+                "step": 1,
+                "mode": "slider",
+                "unique_id": f"{self.config.node_id}_brightness",
+            },
+        )
+        self.publish_component(
+            "switch",
+            "display_power",
+            {
+                "name": "Display",
+                "command_topic": self.command_topic("display_power"),
+                "state_topic": self.topic("display_power"),
+                "payload_on": "on",
+                "payload_off": "off",
+                "unique_id": f"{self.config.node_id}_display_power",
+            },
+        )
+        self.publish_component(
+            "light",
+            "backlight",
+            {
+                "name": "Backlight",
+                "command_topic": self.command_topic("display_power"),
+                "state_topic": self.topic("display_power"),
+                "payload_on": "on",
+                "payload_off": "off",
+                "brightness_command_topic": self.command_topic("brightness"),
+                "brightness_state_topic": self.topic("brightness"),
+                "brightness_scale": 100,
+                "unique_id": f"{self.config.node_id}_backlight",
+            },
+        )
+
+        retired = [
+            ("sensor", "update_available"),
+            ("sensor", "last_update_status"),
+            ("binary_sensor", "mqtt_auth_ok"),
+            ("button", "reboot"),
+            ("button", "update_now"),
+            ("button", "update_now_force"),
+        ]
+        for component, object_id in retired:
+            self.publish(self.discovery_topic(component, object_id), "")
+
+        for suffix in [
+            "update_available",
+            "last_update_status",
+            "mqtt_auth_ok",
+            "color_temperature",
+            "color_mode",
+        ]:
+            self.publish(self.topic(suffix), "")
+
+    def current_url(self):
+        if URL_FILE.exists():
+            try:
+                return validate_url(URL_FILE.read_text(encoding="utf-8").strip())
+            except (OSError, ValueError):
+                pass
+        return next(iter(self.config.screens.values()))
+
+    def active_screen(self):
+        current = self.current_url()
+        for name, url in self.config.screens.items():
+            if url == current:
+                return name
+        return "custom"
+
+    def run_displayctl(self, *arguments):
+        result = subprocess.run(
+            [DISPLAYCTL, *arguments],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if result.returncode != 0:
+            message = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
+            raise RuntimeError(message)
+        return result.stdout.strip()
+
+    def navigate(self, url):
+        result = subprocess.run(
+            [NAVIGATE, url],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        if result.returncode != 0:
+            message = result.stderr.strip() or result.stdout.strip() or f"exit {result.returncode}"
+            raise RuntimeError(message)
+
+    def display_state(self):
+        try:
+            state = self.run_displayctl("state")
+        except (OSError, RuntimeError, subprocess.TimeoutExpired):
+            return "unknown"
+        return state if state in {"on", "off"} else "unknown"
+
+    def brightness(self):
+        try:
+            value = int(BRIGHTNESS_FILE.read_text(encoding="utf-8").strip())
+            return max(5, min(100, value))
+        except (OSError, ValueError):
+            return 100
+
+    def kiosk_running(self):
+        uid = str(os.getuid())
+        patterns = [
+            r"^/usr/lib/xorg/Xorg :0 ",
+            r"^/snap/chromium/.*/chrome .*--kiosk ",
+        ]
+        for pattern in patterns:
+            result = subprocess.run(
+                ["/usr/bin/pgrep", "-u", uid, "-f", pattern],
+                check=False,
+                capture_output=True,
+                timeout=5,
+            )
+            if result.returncode != 0:
+                return False
+        return True
+
+    def uptime(self):
+        return int(float(Path("/proc/uptime").read_text(encoding="utf-8").split()[0]))
+
+    def publish_state(self):
+        if not self.connected.is_set():
+            return
+        self.publish(self.topic("availability"), "online")
+        self.publish(self.topic("active_screen"), self.active_screen())
+        self.publish(self.topic("url"), self.current_url())
+        self.publish(self.topic("version"), VERSION)
+        self.publish(self.topic("uptime"), str(self.uptime()))
+        self.publish(self.topic("kiosk_running"), "true" if self.kiosk_running() else "false")
+        self.publish(self.topic("brightness"), str(self.brightness()))
+        self.publish(self.topic("display_power"), self.display_state())
+
+    def on_connect(self, client, userdata, flags, reason_code):
+        if reason_code != 0:
+            logging.error("MQTT connection rejected: %s", reason_code)
+            return
+        self.connected.set()
+        client.subscribe(
+            [
+                (self.command_topic("#"), 1),
+                (f"{self.config.discovery_prefix}/status", 1),
+            ]
+        )
+        self.publish_discovery()
+        self.publish_state()
+        logging.info("MQTT connected to %s:%s", self.config.host, self.config.port)
+
+    def on_disconnect(self, client, userdata, reason_code):
+        self.connected.clear()
+        if not self.stopping.is_set():
+            logging.warning("MQTT disconnected: %s", reason_code)
+
+    def on_message(self, client, userdata, message):
+        try:
+            payload = message.payload.decode("utf-8")
+            if message.topic == f"{self.config.discovery_prefix}/status":
+                if payload.strip().lower() == "online":
+                    self.publish_discovery()
+                    self.publish_state()
+                return
+
+            command = message.topic.removeprefix(f"{self.config.base_topic}/cmd/")
+            if command == "display_power":
+                state = str(decode_payload(payload, "state")).strip().lower()
+                if state not in {"on", "off"}:
+                    raise ValueError("display power must be on or off")
+                self.run_displayctl(state)
+            elif command == "brightness":
+                value = parse_brightness(decode_payload(payload, "value"))
+                self.run_displayctl("brightness", str(value))
+            elif command == "screen":
+                screen = str(decode_payload(payload, "id")).strip()
+                if screen == "custom":
+                    return
+                if screen not in self.config.screens:
+                    raise ValueError(f"unknown screen: {screen}")
+                self.navigate(self.config.screens[screen])
+            elif command == "url":
+                url = validate_url(str(decode_payload(payload, "url")))
+                self.navigate(url)
+            else:
+                raise ValueError(f"unknown command: {command}")
+
+            self.publish_state()
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+            logging.error("Command %s failed: %s", message.topic, error)
+
+    def run(self):
+        self.client.connect_async(self.config.host, self.config.port, self.config.keepalive)
+        self.client.loop_start()
+        while not self.stopping.wait(30):
+            self.publish_state()
+
+    def stop(self):
+        self.stopping.set()
+        if self.connected.is_set():
+            info = self.client.publish(self.topic("availability"), "offline", qos=1, retain=True)
+            try:
+                info.wait_for_publish(timeout=2)
+            except RuntimeError:
+                pass
+        self.client.disconnect()
+        self.client.loop_stop()
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    config = AgentConfig(CONFIG_PATH)
+    agent = KioskMqttAgent(config)
+
+    def request_stop(signum, frame):
+        agent.stopping.set()
+
+    signal.signal(signal.SIGTERM, request_stop)
+    signal.signal(signal.SIGINT, request_stop)
+    try:
+        agent.run()
+    finally:
+        agent.stop()
+
+
+if __name__ == "__main__":
+    main()

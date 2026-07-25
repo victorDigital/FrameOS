@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+source /etc/ha-kiosk.conf
+
+profile=/home/kiosk/snap/chromium/common/ha-kiosk-profile
+assets=/home/kiosk/snap/chromium/common/ha-kiosk-assets
+state_dir=/home/kiosk/.local/state/ha-kiosk
+url_file="$state_dir/current-url"
+splash_url="file://$assets/splash.html"
+/usr/bin/mkdir -p "$profile"
+/usr/bin/mkdir -p "$state_dir"
+
+while true; do
+  launch_url="$KIOSK_URL"
+  if [[ -f "$url_file" ]]; then
+    candidate="$(<"$url_file")"
+    if [[ "$candidate" =~ ^https?://[^[:space:]]+$ ]]; then
+      launch_url="$candidate"
+    fi
+  fi
+
+  /usr/bin/logger -t ha-kiosk-browser "Launching Chromium with the local startup surface"
+
+  /snap/bin/chromium \
+    --kiosk \
+    --ozone-platform=x11 \
+    --no-first-run \
+    --no-default-browser-check \
+    --noerrdialogs \
+    --disable-session-crashed-bubble \
+    --disable-features=Translate \
+    --disable-pinch \
+    --overscroll-history-navigation=0 \
+    --hide-scrollbars \
+    --autoplay-policy=no-user-gesture-required \
+    --password-store=basic \
+    --force-dark-mode \
+    --default-background-color=000000 \
+    --force-device-scale-factor="$KIOSK_BROWSER_SCALE" \
+    --remote-debugging-address=127.0.0.1 \
+    --remote-debugging-port=9222 \
+    --user-data-dir="$profile" \
+    "$splash_url" > >(/usr/bin/systemd-cat -t ha-kiosk-chromium) 2>&1 &
+  browser_pid=$!
+
+  while /usr/bin/kill -0 "$browser_pid" 2>/dev/null; do
+    if /usr/bin/curl \
+      --fail \
+      --silent \
+      --connect-timeout 3 \
+      --max-time 5 \
+      "$KIOSK_HA_BASE_URL" >/dev/null &&
+      /usr/local/bin/ha-kiosk-navigate "$launch_url"; then
+      break
+    fi
+    sleep 3
+  done
+
+  wait "$browser_pid"
+  status=$?
+  /usr/bin/logger -t ha-kiosk-browser "Chromium exited with status $status; restarting"
+  sleep 3
+done

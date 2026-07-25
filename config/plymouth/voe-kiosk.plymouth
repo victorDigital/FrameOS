@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=VOE Kiosk
+Description=VOE picture frame boot
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/voe-kiosk
+ScriptFile=/usr/share/plymouth/themes/voe-kiosk/voe-kiosk.script

@@ -1,0 +1,7 @@
+user frame
+topic readwrite #
+
+user pictureframe-next
+topic read homeassistant/status
+topic write homeassistant/+/frame_living_room_frame/+/config
+topic readwrite frame/living-room-frame/#

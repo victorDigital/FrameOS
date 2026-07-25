@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>VOE</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      background: #000;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      cursor: none;
+      background: #000;
+    }
+
+    body {
+      display: grid;
+      place-items: center;
+      font-family: system-ui, sans-serif;
+    }
+
+    body::before {
+      position: fixed;
+      inset: 0;
+      content: "";
+      background: radial-gradient(circle at center, #17191f 0, #07080a 36%, #000 70%);
+      opacity: .72;
+      animation: atmosphere 3.6s ease-in-out infinite alternate;
+    }
+
+    main {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 32px;
+      width: 100px;
+      transform: translateY(-2vh);
+      animation: arrive .8s cubic-bezier(.16, 1, .3, 1) both;
+    }
+
+    img {
+      display: block;
+      width: 100%;
+      height: auto;
+      filter: drop-shadow(0 12px 36px rgb(255 255 255 / 8%));
+      animation: breathe 3.2s ease-in-out .8s infinite alternate;
+    }
+
+    .spinner {
+      width: 28px;
+      aspect-ratio: 1;
+      border: 3px solid rgb(255 255 255 / 14%);
+      border-top-color: rgb(255 255 255 / 92%);
+      border-radius: 50%;
+      box-shadow: 0 0 24px rgb(255 255 255 / 8%);
+      animation: spin .8s linear infinite;
+    }
+
+    @keyframes arrive {
+      from {
+        opacity: 0;
+        transform: translateY(calc(-2vh + 24px)) scale(.96);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(-2vh) scale(1);
+      }
+    }
+
+    @keyframes breathe {
+      from {
+        opacity: .90;
+        transform: scale(.994);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    @keyframes atmosphere {
+      from {
+        opacity: .48;
+        transform: scale(.96);
+      }
+      to {
+        opacity: .78;
+        transform: scale(1.04);
+      }
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+  </style>
+</head>
+<body>
+  <main aria-label="Loading">
+    <img src="voe-logo.png" alt="VOE">
+    <div class="spinner" aria-hidden="true"></div>
+  </main>
+</body>
+</html>

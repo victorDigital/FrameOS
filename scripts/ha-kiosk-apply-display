@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+source /etc/ha-kiosk.conf
+
+export DISPLAY="${DISPLAY:-:0}"
+export XAUTHORITY="${XAUTHORITY:-/home/kiosk/.Xauthority}"
+
+detected=false
+for _ in {1..30}; do
+  if /usr/bin/xrandr --query 2>/dev/null |
+    /usr/bin/awk -v output="$KIOSK_OUTPUT" '$1 == output && $2 == "connected" { found=1 } END { exit !found }'; then
+    detected=true
+    break
+  fi
+  sleep 1
+done
+
+if [[ "$detected" != true ]]; then
+  printf 'Configured output %s was not detected.\n' "$KIOSK_OUTPUT" >&2
+  exit 1
+fi
+
+/usr/bin/xrandr \
+  --output "$KIOSK_OUTPUT" \
+  --mode "$KIOSK_MODE" \
+  --rotate "$KIOSK_ROTATION" \
+  --primary
+
+/usr/bin/xset s off
+/usr/bin/xset s noblank
+/usr/bin/xset -dpms

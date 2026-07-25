@@ -1,0 +1,25 @@
+@import 'tailwindcss';
+@plugin '@tailwindcss/typography';
+
+:root {
+	font-family: 'Helvetica Neue', 'Avenir Next', 'Segoe UI', sans-serif;
+	color: #f6f2e9;
+	background: #000;
+	font-synthesis: none;
+	text-rendering: geometricPrecision;
+}
+
+html,
+body {
+	width: 100%;
+	min-width: 0;
+	height: 100%;
+	margin: 0;
+	overflow: hidden;
+	background: #000;
+}
+
+body {
+	-webkit-font-smoothing: antialiased;
+	-moz-osx-font-smoothing: grayscale;
+}

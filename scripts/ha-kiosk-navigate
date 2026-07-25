@@ -1,0 +1,271 @@
+#!/usr/bin/env python3
+
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import urlopen
+
+import websocket
+
+DEVTOOLS_URL = "http://127.0.0.1:9222"
+STATE_DIR = Path("/home/kiosk/.local/state/ha-kiosk")
+URL_FILE = STATE_DIR / "current-url"
+TRANSITION_MS = 680
+
+
+class NavigationError(RuntimeError):
+    pass
+
+
+class DevTools:
+    def __init__(self, websocket_url):
+        self.connection = websocket.create_connection(
+            websocket_url,
+            timeout=5,
+            suppress_origin=True,
+        )
+        self.identifier = 0
+        self.events = []
+
+    def close(self):
+        self.connection.close()
+
+    def receive(self, timeout):
+        self.connection.settimeout(timeout)
+        try:
+            message = self.connection.recv()
+        except websocket.WebSocketException as error:
+            raise NavigationError(str(error)) from error
+        if not message:
+            raise NavigationError("DevTools connection closed")
+        return json.loads(message)
+
+    def call(self, method, params=None, timeout=8):
+        self.identifier += 1
+        identifier = self.identifier
+        request = {"id": identifier, "method": method}
+        if params is not None:
+            request["params"] = params
+        self.connection.send(json.dumps(request, separators=(",", ":")))
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise NavigationError(f"DevTools command timed out: {method}")
+            response = self.receive(remaining)
+            if response.get("id") == identifier:
+                if "error" in response:
+                    raise NavigationError(response["error"].get("message", str(response["error"])))
+                return response.get("result", {})
+            if "method" in response:
+                self.events.append(response)
+
+    def wait_event(self, method, timeout):
+        deadline = time.monotonic() + timeout
+        while True:
+            for index, event in enumerate(self.events):
+                if event.get("method") == method:
+                    return self.events.pop(index)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise NavigationError(f"DevTools event timed out: {method}")
+            response = self.receive(remaining)
+            if response.get("method") == method:
+                return response
+            if "method" in response:
+                self.events.append(response)
+
+
+def validate_url(value):
+    value = value.strip()
+    if len(value) > 255 or any(character.isspace() or ord(character) < 32 for character in value):
+        raise NavigationError("URL must be no more than 255 characters and contain no whitespace or controls")
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise NavigationError("URL must use http or https and include a host")
+    if parsed.username is not None or parsed.password is not None:
+        raise NavigationError("Credentials are not permitted in URLs")
+    return value
+
+
+def find_page_target():
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            with urlopen(f"{DEVTOOLS_URL}/json/list", timeout=2) as response:
+                targets = json.load(response)
+            pages = [
+                target
+                for target in targets
+                if target.get("type") == "page" and target.get("webSocketDebuggerUrl")
+            ]
+            if pages:
+                return pages[0]
+        except OSError:
+            pass
+        if time.monotonic() >= deadline:
+            raise NavigationError("Chromium DevTools page target is unavailable")
+        time.sleep(0.2)
+
+
+def fade_out_script(duration):
+    return f"""
+new Promise((resolve) => {{
+  const id = "ha-kiosk-transition";
+  document.getElementById(id)?.remove();
+  const overlay = document.createElement("div");
+  overlay.id = id;
+  overlay.style.cssText = "position:fixed;inset:0;background:#101218;z-index:2147483647;pointer-events:none;opacity:0;will-change:opacity;transition:opacity {duration}ms cubic-bezier(.4,0,.2,1)";
+  (document.documentElement || document.body).appendChild(overlay);
+  requestAnimationFrame(() => requestAnimationFrame(() => {{
+    overlay.style.opacity = "1";
+    setTimeout(resolve, {duration + 40});
+  }}));
+  setTimeout(resolve, {duration + 120});
+}})
+"""
+
+
+def fade_in_script(duration):
+    return f"""
+(() => {{
+  if (window.top !== window) return;
+  const install = () => {{
+    if (!document.documentElement) {{
+      requestAnimationFrame(install);
+      return;
+    }}
+    const overlay = document.createElement("div");
+    overlay.id = "ha-kiosk-transition";
+    overlay.style.cssText = "position:fixed;inset:0;background:#101218;z-index:2147483647;pointer-events:none;opacity:1;will-change:opacity;transition:opacity {duration}ms cubic-bezier(.4,0,.2,1)";
+    document.documentElement.appendChild(overlay);
+    let revealed = false;
+    const reveal = () => {{
+      if (revealed) return;
+      revealed = true;
+      requestAnimationFrame(() => requestAnimationFrame(() => {{
+        overlay.style.opacity = "0";
+        setTimeout(() => overlay.remove(), {duration + 80});
+      }}));
+    }};
+    if (document.readyState === "complete") reveal();
+    else addEventListener("load", reveal, {{once:true}});
+    setTimeout(reveal, 1400);
+  }};
+  install();
+}})()
+"""
+
+
+def persist_url(url):
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(prefix="current-url.", dir=STATE_DIR, text=True)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as temporary:
+            temporary.write(f"{url}\n")
+        os.chmod(temporary_name, 0o600)
+        os.replace(temporary_name, URL_FILE)
+    finally:
+        try:
+            os.unlink(temporary_name)
+        except FileNotFoundError:
+            pass
+
+
+def navigate(url):
+    target = find_page_target()
+    devtools = DevTools(target["webSocketDebuggerUrl"])
+    transition_identifier = None
+    fade_out = False
+    fade_in = False
+    navigated = False
+    try:
+        devtools.call("Page.enable")
+        transition = devtools.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            {"source": fade_in_script(TRANSITION_MS)},
+        )
+        transition_identifier = transition.get("identifier")
+        try:
+            result = devtools.call(
+                "Runtime.evaluate",
+                {
+                    "expression": fade_out_script(TRANSITION_MS),
+                    "awaitPromise": True,
+                    "returnByValue": True,
+                },
+                timeout=3,
+            )
+            fade_out = "exceptionDetails" not in result
+        except NavigationError:
+            pass
+        result = devtools.call("Page.navigate", {"url": url, "transitionType": "typed"})
+        if result.get("errorText"):
+            raise NavigationError(result["errorText"])
+        navigated = True
+        persist_url(url)
+        try:
+            devtools.wait_event("Page.loadEventFired", 10)
+            result = devtools.call(
+                "Runtime.evaluate",
+                {
+                    "expression": "Boolean(document.getElementById('ha-kiosk-transition'))",
+                    "returnByValue": True,
+                },
+                timeout=2,
+            )
+            fade_in = result.get("result", {}).get("value") is True
+        except NavigationError:
+            pass
+    finally:
+        if not navigated:
+            try:
+                devtools.call(
+                    "Runtime.evaluate",
+                    {
+                        "expression": "document.getElementById('ha-kiosk-transition')?.remove()",
+                        "returnByValue": True,
+                    },
+                    timeout=2,
+                )
+            except NavigationError:
+                pass
+        if transition_identifier is not None:
+            try:
+                devtools.call(
+                    "Page.removeScriptToEvaluateOnNewDocument",
+                    {"identifier": transition_identifier},
+                    timeout=2,
+                )
+            except NavigationError:
+                pass
+        devtools.close()
+    print(
+        json.dumps(
+            {
+                "target": target["id"],
+                "url": url,
+                "fade_out": fade_out,
+                "fade_in": fade_in,
+            },
+            separators=(",", ":"),
+        )
+    )
+
+
+def main():
+    if len(sys.argv) != 2:
+        raise NavigationError("Usage: ha-kiosk-navigate URL")
+    navigate(validate_url(sys.argv[1]))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (NavigationError, OSError, ValueError, websocket.WebSocketException) as error:
+        print(str(error), file=sys.stderr)
+        raise SystemExit(1)
