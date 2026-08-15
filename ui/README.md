@@ -6,6 +6,7 @@ Experiences include:
 
 - An analog clock designed as a full-screen visual object.
 - A digital-art gallery with its own presentation, transitions, and media handling.
+- A live Spotify vinyl visualizer driven by server-side playback data.
 - Other ambient or information-focused pages that benefit from a dedicated web application.
 
 ## Relationship to the kiosk
@@ -30,6 +31,38 @@ The analog clock is implemented at `/clock`. It is a full-screen live clock with
 The clock is designed to remain balanced across portrait, landscape, square, unusually tall, and ultrawide displays. The default page remains the SvelteKit placeholder, and no hosting destination has been selected.
 
 The gallery is implemented at `/gallery`. It loads a random public-domain modern painting from the Art Institute of Chicago on page load and replaces it every 30 minutes, uses the museum's IIIF image service for high-resolution delivery, and presents the current time, date, work title, date, and artist as an unobtrusive full-screen composition.
+
+The Spotify visualizer is implemented at `/media`. It presents the currently playing song as a full-screen spinning vinyl record with the album artwork as its label and the track and artist below it. Three.js renders the textured GLB record while preserving its original base-color, normal, metallic/roughness, and ambient-occlusion maps. Production randomly selects among four approved HDRIs, each with its own calibrated azimuth and elevation. It has no playback controls or progress indicator. The record stops unobtrusively when playback pauses, polls more slowly when idle, preloads changed artwork, and reconnects automatically after transient API failures or rate limiting.
+
+Add `lighting=1` to the media URL to open the lighting tuner, for example `/media?lighting=1`. The tuner can switch among the four production HDRIs and adjust their azimuth and elevation without reloading the page. The current environment and orientation are stored in the URL so a combination can be copied exactly. Every installed environment is part of the normal `/media` random rotation.
+
+## Spotify setup
+
+The currently-playing endpoint contains private user data, so Spotify's client-credentials flow is insufficient. The hosted SvelteKit server uses the Authorization Code flow and keeps the client secret and refresh token out of the browser.
+
+Copy `.env.example` to `.env` and set:
+
+```dotenv
+SPOTIFY_CLIENT_ID=your_client_id
+SPOTIFY_CLIENT_SECRET=your_client_secret
+SPOTIFY_REFRESH_TOKEN=generated_refresh_token
+SPOTIFY_REDIRECT_URI=http://127.0.0.1:5174/callback
+SPOTIFY_MARKET=DK
+```
+
+Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard), add `http://127.0.0.1:5174/callback` as an exact redirect URI, set the client ID and secret locally, and run:
+
+```sh
+bun run spotify:authorize
+```
+
+The command opens Spotify's authorization page, requests only `user-read-currently-playing`, and prints the `SPOTIFY_REFRESH_TOKEN` value after approval. Add that value to the local `.env` and to the hosting provider's server-side environment. Never commit `.env` or place these values in public environment variables.
+
+Spotify access tokens are refreshed automatically. Spotify currently gives refresh tokens a six-month lifetime, so rerun `bun run spotify:authorize` when authorization expires. Development-mode Spotify apps require the account owner to have Premium and limit access to allowlisted users.
+
+The server endpoint is `/api/spotify/current`. It returns only the current track's safe display fields, never caches responses, retries one expired access token, and forwards rate-limit backoff to the visualizer. The optional `SPOTIFY_MARKET` is used only as an API fallback; the authorized account's country takes precedence.
+
+For visual development without Spotify credentials, use `/media?preview=playing`. The preview also accepts `long`, `paused`, or `idle`.
 
 ## Display assumptions
 
