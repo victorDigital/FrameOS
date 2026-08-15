@@ -2,7 +2,11 @@
 	import { onMount } from 'svelte';
 	import * as THREE from 'three';
 	import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+	import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+	import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+	import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 	import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
+	import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 
 	let {
 		artworkUrl = null,
@@ -119,6 +123,11 @@
 		const camera = new THREE.PerspectiveCamera(27, 1, 0.1, 10);
 		camera.position.set(0.04, 0.035, 4.25);
 		camera.lookAt(0, 0, 0);
+		const composer = new EffectComposer(renderer);
+		const renderPass = new RenderPass(scene, camera);
+		const fxaaPass = new ShaderPass(FXAAShader);
+		composer.addPass(renderPass);
+		composer.addPass(fxaaPass);
 
 		const recordMount = new THREE.Group();
 		recordMount.rotation.set(
@@ -321,8 +330,8 @@
 		const draw = (time: number) => {
 			const delta = Math.min((time - lastFrame) / 1000, 0.1);
 			lastFrame = time;
-			if (rotating && !reducedMotion.matches) record.rotation.z -= (Math.PI * 2 * delta) / 6;
-			renderer.render(scene, camera);
+			if (rotating && !reducedMotion.matches) record.rotation.z -= (Math.PI * 2 * delta) / 12;
+			composer.render(delta);
 			frame = rotating && !reducedMotion.matches ? requestAnimationFrame(draw) : 0;
 		};
 
@@ -377,6 +386,9 @@
 			const width = Math.max(1, host.clientWidth);
 			const height = Math.max(1, host.clientHeight);
 			renderer.setSize(width, height, false);
+			composer.setSize(width, height);
+			const pixelRatio = renderer.getPixelRatio();
+			fxaaPass.uniforms.resolution.value.set(1 / (width * pixelRatio), 1 / (height * pixelRatio));
 			camera.aspect = width / height;
 			camera.updateProjectionMatrix();
 			requestFrame();
@@ -412,6 +424,9 @@
 			labelMaterial.dispose();
 			labelEdgeMaterial.dispose();
 			spindleMaterial.dispose();
+			fxaaPass.dispose();
+			renderPass.dispose();
+			composer.dispose();
 			renderer.dispose();
 			renderer.domElement.remove();
 		};

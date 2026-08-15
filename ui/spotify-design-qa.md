@@ -5,8 +5,8 @@
 - Route: `/media`
 - Preview: `/media?preview=playing`
 - Composition: full-width vinyl at the top, track and artist below, pure black background
-- Motion: continuous 18-second physically rendered record rotation, stopped record while paused, reduced-motion fallback
-- Material: textured GLB record with its original PBR maps, viewed through a slightly offset perspective camera
+- Motion: continuous 12-second physically rendered record rotation, stopped record while paused, reduced-motion fallback
+- Material: textured GLB record with its original PBR maps, viewed through a slightly offset perspective camera with hardware antialiasing and a light FXAA pass
 - Lighting library: Moon Lab, Glasshouse Interior, University Workshop, and Modern Bathroom form the complete production random pool with approved orientations
 - Lighting tuner: `/media?lighting=1` exposes the four production HDRIs with live azimuth and elevation controls and reproducible URL state
 - Controls: no progress indicator, playback buttons, pointer-dependent UI, or scrolling
