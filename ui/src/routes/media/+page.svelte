@@ -162,7 +162,6 @@
 			<VinylRecord
 				artworkUrl={snapshot.track?.albumArt?.url ?? null}
 				playing={snapshot.status === 'playing'}
-				trackId={snapshot.track?.id ?? null}
 			/>
 		</div>
 	</section>

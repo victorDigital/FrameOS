@@ -6,23 +6,20 @@
 	import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 	import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 	import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+	import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 	import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
-	import HdrWorker from './hdr-worker?worker';
 
 	let {
 		artworkUrl = null,
-		playing = false,
-		trackId = null
+		playing = false
 	}: {
 		artworkUrl?: string | null;
 		playing?: boolean;
-		trackId?: string | null;
 	} = $props();
 
 	let host: HTMLDivElement;
 	let setArtwork = $state<((url: string | null) => void) | undefined>();
 	let setPlaying = $state<((value: boolean) => void) | undefined>();
-	let setTrackId = $state<((value: string | null) => void) | undefined>();
 	let setEnvironment = $state<((id: string) => void) | undefined>();
 	let setEnvironmentAzimuth = $state<((degrees: number) => void) | undefined>();
 	let setEnvironmentElevation = $state<((degrees: number) => void) | undefined>();
@@ -38,10 +35,6 @@
 
 	$effect(() => {
 		setPlaying?.(playing);
-	});
-
-	$effect(() => {
-		setTrackId?.(trackId);
 	});
 
 	function environmentLabel(id: string) {
@@ -77,23 +70,6 @@
 		intensity: number;
 		enabled: boolean;
 	};
-
-	type PreparedEnvironment = {
-		environment: LightingEnvironment;
-		target: THREE.WebGLRenderTarget;
-	};
-
-	type HdrWorkerResponse =
-		| {
-				id: number;
-				width: number;
-				height: number;
-				data: ArrayBuffer;
-		  }
-		| {
-				id: number;
-				error: string;
-		  };
 
 	const environments: LightingEnvironment[] = [
 		{
@@ -221,42 +197,15 @@
 		const modelTextures = new Set<THREE.Texture>();
 		let modelGeometry: THREE.BufferGeometry | null = null;
 		let modelMaterial: THREE.MeshStandardMaterial | null = null;
-		let environmentTarget: THREE.WebGLRenderTarget | null = null;
-		let preparedEnvironment: PreparedEnvironment | null = null;
+		let environmentTexture: THREE.DataTexture | null = null;
 		let environmentRequest = 0;
-		let hdrRequest = 0;
 		let activeEnvironmentRotation = 0;
 		let activeEnvironmentElevation = Math.PI / 2;
 		let environmentReady = false;
-		let environmentDue = false;
-		let switchWhenPrepared = false;
-		let environmentPreloadTimer: number | undefined;
-		let environmentDueTimer: number | undefined;
-		let environmentFallbackTimer: number | undefined;
-		let environmentTransition: {
-			next: PreparedEnvironment;
-			previous: THREE.WebGLRenderTarget;
-			startedAt: number;
-			switched: boolean;
-		} | null = null;
 		let modelReady = false;
 		let artworkReady = !artworkUrl;
 		let disposed = false;
 		let requestRender = () => {};
-		const environmentInterval = 15 * 60 * 1000;
-		const environmentPreloadLead = 3 * 60 * 1000;
-		const environmentFallbackGrace = 2 * 60 * 1000;
-		const hdrWorker = new HdrWorker();
-		const pmremGenerator = new THREE.PMREMGenerator(renderer);
-		const pendingHdrRequests = new Map<
-			number,
-			{
-				resolve: (texture: THREE.DataTexture) => void;
-				reject: (error: Error) => void;
-			}
-		>();
-		const idleCallbacks = new Set<number>();
-		const idleTextures = new Set<THREE.DataTexture>();
 		const updateVisualReady = () => {
 			visualReady = environmentReady && modelReady && artworkReady;
 		};
@@ -271,6 +220,7 @@
 					: null);
 		const requestedRotation = Number(viewParameters.get('rotation'));
 		const requestedElevation = Number(viewParameters.get('elevation'));
+		const rgbeLoader = new RGBELoader();
 		const applyEnvironmentRotation = () => {
 			scene.environmentRotation.set(
 				activeEnvironmentElevation,
@@ -290,192 +240,37 @@
 			window.history.replaceState(null, '', url);
 		};
 
-		const clearEnvironmentSchedule = () => {
-			if (environmentPreloadTimer !== undefined) window.clearTimeout(environmentPreloadTimer);
-			if (environmentDueTimer !== undefined) window.clearTimeout(environmentDueTimer);
-			if (environmentFallbackTimer !== undefined) window.clearTimeout(environmentFallbackTimer);
-			environmentPreloadTimer = undefined;
-			environmentDueTimer = undefined;
-			environmentFallbackTimer = undefined;
-		};
-
-		const decodeEnvironment = (environment: LightingEnvironment) =>
-			new Promise<THREE.DataTexture>((resolve, reject) => {
-				const id = ++hdrRequest;
-				pendingHdrRequests.set(id, { resolve, reject });
-				hdrWorker.postMessage({ id, path: environment.path });
-			});
-
-		hdrWorker.addEventListener('message', (event: MessageEvent<HdrWorkerResponse>) => {
-			const request = pendingHdrRequests.get(event.data.id);
-			if (!request) return;
-			pendingHdrRequests.delete(event.data.id);
-
-			if ('error' in event.data) {
-				request.reject(new Error(event.data.error));
-				return;
-			}
-
-			const texture = new THREE.DataTexture(
-				new Uint16Array(event.data.data),
-				event.data.width,
-				event.data.height,
-				THREE.RGBAFormat,
-				THREE.HalfFloatType
-			);
-			texture.colorSpace = THREE.LinearSRGBColorSpace;
-			texture.mapping = THREE.EquirectangularReflectionMapping;
-			texture.minFilter = THREE.LinearFilter;
-			texture.magFilter = THREE.LinearFilter;
-			texture.generateMipmaps = false;
-			texture.flipY = true;
-			texture.needsUpdate = true;
-			request.resolve(texture);
-		});
-
-		hdrWorker.addEventListener('error', () => {
-			for (const { reject } of pendingHdrRequests.values()) {
-				reject(new Error('HDR worker failed'));
-			}
-			pendingHdrRequests.clear();
-		});
-
-		const prewarmEnvironment = async (
-			environment: LightingEnvironment,
-			rotation = environment.rotation,
-			elevation = environment.elevation
-		) => {
-			const texture = await decodeEnvironment(environment);
-			if (disposed) {
-				texture.dispose();
-				throw new Error('Vinyl renderer disposed');
-			}
-
-			return new Promise<PreparedEnvironment>((resolve) => {
-				idleTextures.add(texture);
-				const idleId = window.requestIdleCallback(
-					() => {
-						idleCallbacks.delete(idleId);
-						idleTextures.delete(texture);
-						if (disposed) {
-							texture.dispose();
-							return;
-						}
-						const target = pmremGenerator.fromEquirectangular(texture);
-						texture.dispose();
-						resolve({
-							environment: { ...environment, rotation, elevation },
-							target
-						});
-					},
-					{ timeout: 4000 }
-				);
-				idleCallbacks.add(idleId);
-			});
-		};
-
-		const commitEnvironment = (prepared: PreparedEnvironment) => {
-			const { environment, target } = prepared;
-			environmentTarget = target;
-			scene.environment = target.texture;
-			scene.environmentIntensity = environment.intensity;
-			activeEnvironmentId = environment.id;
-			activeEnvironmentRotation = environment.rotation;
-			activeEnvironmentElevation = environment.elevation;
-			environmentAzimuthDegrees = THREE.MathUtils.radToDeg(environment.rotation);
-			environmentElevationDegrees = THREE.MathUtils.radToDeg(environment.elevation);
-			host.dataset.environment = environment.id;
-			applyEnvironmentRotation();
-			syncLightingUrl();
-			environmentReady = true;
-			updateVisualReady();
-		};
-
-		let scheduleEnvironmentRotation = () => {};
-		const beginEnvironmentTransition = (next: PreparedEnvironment) => {
-			if (!environmentTarget) {
-				commitEnvironment(next);
-				scheduleEnvironmentRotation();
-				requestRender();
-				return;
-			}
-
-			environmentTransition = {
-				next,
-				previous: environmentTarget,
-				startedAt: performance.now(),
-				switched: false
-			};
-			requestRender();
-		};
-
-		const prepareNextEnvironment = async () => {
-			if (disposed || preparedEnvironment || enabledEnvironments.length < 2) return;
-			const choices = enabledEnvironments.filter(({ id }) => id !== activeEnvironmentId);
-			const environment = choices[Math.floor(Math.random() * choices.length)];
-			if (!environment) return;
-
-			try {
-				const prepared = await prewarmEnvironment(environment);
-				if (disposed) {
-					prepared.target.dispose();
-					return;
-				}
-				preparedEnvironment = prepared;
-				if (environmentDue && switchWhenPrepared) {
-					preparedEnvironment = null;
-					beginEnvironmentTransition(prepared);
-				}
-			} catch (error) {
-				if (!disposed) console.error(error);
-			}
-		};
-
-		const usePreparedEnvironment = () => {
-			if (!preparedEnvironment || environmentTransition) return false;
-			const prepared = preparedEnvironment;
-			preparedEnvironment = null;
-			beginEnvironmentTransition(prepared);
-			return true;
-		};
-
-		scheduleEnvironmentRotation = () => {
-			clearEnvironmentSchedule();
-			environmentDue = false;
-			switchWhenPrepared = false;
-			if (lightingControls || enabledEnvironments.length < 2) return;
-
-			environmentPreloadTimer = window.setTimeout(
-				() => void prepareNextEnvironment(),
-				environmentInterval - environmentPreloadLead
-			);
-			environmentDueTimer = window.setTimeout(() => {
-				environmentDue = true;
-				environmentFallbackTimer = window.setTimeout(() => {
-					if (!usePreparedEnvironment()) switchWhenPrepared = true;
-				}, environmentFallbackGrace);
-			}, environmentInterval);
-		};
-
 		const loadEnvironment = (
 			environment: LightingEnvironment,
 			rotation = environment.rotation,
 			elevation = environment.elevation
 		) => {
 			const request = ++environmentRequest;
-			if (!environmentReady) visualReady = false;
+			environmentReady = false;
+			visualReady = false;
+			activeEnvironmentId = environment.id;
+			activeEnvironmentRotation = rotation;
+			activeEnvironmentElevation = elevation;
+			environmentAzimuthDegrees = THREE.MathUtils.radToDeg(rotation);
+			environmentElevationDegrees = THREE.MathUtils.radToDeg(elevation);
+			host.dataset.environment = environment.id;
+			syncLightingUrl();
 
-			void prewarmEnvironment(environment, rotation, elevation)
-				.then((prepared) => {
-					if (disposed || request !== environmentRequest) {
-						prepared.target.dispose();
-						return;
-					}
-					beginEnvironmentTransition(prepared);
-				})
-				.catch((error) => {
-					if (!disposed && request === environmentRequest) console.error(error);
-				});
+			rgbeLoader.load(environment.path, (texture) => {
+				if (disposed || request !== environmentRequest) {
+					texture.dispose();
+					return;
+				}
+				environmentTexture?.dispose();
+				environmentTexture = texture;
+				texture.mapping = THREE.EquirectangularReflectionMapping;
+				scene.environment = texture;
+				scene.environmentIntensity = environment.intensity;
+				applyEnvironmentRotation();
+				environmentReady = true;
+				updateVisualReady();
+				requestRender();
+			});
 		};
 
 		setEnvironment = (id) => {
@@ -495,14 +290,6 @@
 			applyEnvironmentRotation();
 			syncLightingUrl();
 			requestRender();
-		};
-
-		let currentTrackId = trackId;
-		setTrackId = (value) => {
-			if (value === currentTrackId) return;
-			currentTrackId = value;
-			if (!environmentDue) return;
-			if (!usePreparedEnvironment()) switchWhenPrepared = true;
 		};
 
 		if (selectedEnvironment) {
@@ -635,42 +422,6 @@
 			const delta = Math.min((time - lastFrame) / 1000, 0.1);
 			lastFrame = time;
 
-			let environmentAnimating = false;
-			if (environmentTransition) {
-				const transition = environmentTransition;
-				const duration = reducedMotion.matches ? 1 : 1200;
-				const progress = Math.min(1, (time - transition.startedAt) / duration);
-				if (progress < 0.5) {
-					const phase = progress * 2;
-					const eased = phase * phase * (3 - 2 * phase);
-					scene.environmentIntensity = THREE.MathUtils.lerp(
-						transition.next.environment.intensity,
-						transition.next.environment.intensity * 0.68,
-						eased
-					);
-				} else {
-					if (!transition.switched) {
-						commitEnvironment(transition.next);
-						transition.switched = true;
-					}
-					const phase = (progress - 0.5) * 2;
-					const eased = phase * phase * (3 - 2 * phase);
-					scene.environmentIntensity = THREE.MathUtils.lerp(
-						transition.next.environment.intensity * 0.68,
-						transition.next.environment.intensity,
-						eased
-					);
-				}
-
-				if (progress === 1) {
-					transition.previous.dispose();
-					environmentTransition = null;
-					scheduleEnvironmentRotation();
-				} else {
-					environmentAnimating = true;
-				}
-			}
-
 			let labelAnimating = false;
 			if (artworkTransition) {
 				const progress = Math.min(
@@ -708,8 +459,7 @@
 			composer.render(delta);
 			const spinAnimating =
 				!reducedMotion.matches && (rotating || Math.abs(spinVelocity) > 0.0005 || settling);
-			frame =
-				spinAnimating || labelAnimating || environmentAnimating ? requestAnimationFrame(draw) : 0;
+			frame = spinAnimating || labelAnimating ? requestAnimationFrame(draw) : 0;
 		};
 
 		const requestFrame = () => {
@@ -792,22 +542,11 @@
 			disposed = true;
 			setArtwork = undefined;
 			setPlaying = undefined;
-			setTrackId = undefined;
 			setEnvironment = undefined;
 			setEnvironmentAzimuth = undefined;
 			setEnvironmentElevation = undefined;
 			environmentRequest += 1;
 			artworkRequest += 1;
-			clearEnvironmentSchedule();
-			for (const idleId of idleCallbacks) window.cancelIdleCallback(idleId);
-			for (const texture of idleTextures) texture.dispose();
-			idleCallbacks.clear();
-			idleTextures.clear();
-			for (const { reject } of pendingHdrRequests.values()) {
-				reject(new Error('Vinyl renderer disposed'));
-			}
-			pendingHdrRequests.clear();
-			hdrWorker.terminate();
 			if (frame) cancelAnimationFrame(frame);
 			resizeObserver.disconnect();
 			reducedMotion.removeEventListener('change', handleMotionPreference);
@@ -815,15 +554,7 @@
 			for (const texture of modelTextures) texture.dispose();
 			modelGeometry?.dispose();
 			modelMaterial?.dispose();
-			const environmentTargets = new Set<THREE.WebGLRenderTarget>();
-			if (environmentTarget) environmentTargets.add(environmentTarget);
-			if (preparedEnvironment) environmentTargets.add(preparedEnvironment.target);
-			if (environmentTransition) {
-				environmentTargets.add(environmentTransition.previous);
-				environmentTargets.add(environmentTransition.next.target);
-			}
-			for (const target of environmentTargets) target.dispose();
-			pmremGenerator.dispose();
+			environmentTexture?.dispose();
 			labelGeometry.dispose();
 			labelEdge.geometry.dispose();
 			spindle.geometry.dispose();

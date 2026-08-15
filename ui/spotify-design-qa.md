@@ -10,7 +10,6 @@
 - Lighting library: Moon Lab, Glasshouse Interior, University Workshop, and Modern Bathroom form the complete production random pool with approved orientations
 - Lighting tuner: `/media?lighting=1` exposes the four production HDRIs with live azimuth and elevation controls and reproducible URL state
 - Reveal and transitions: the vinyl remains hidden until the GLB, HDRI, and initial artwork are ready; it then fades and deblurs into place, later artwork crossfades in the existing Three.js scene, and track metadata transitions with restrained movement and blur
-- Environment rotation: the next HDRI is fetched and decoded off-thread after 12 minutes, prewarmed on the GPU during idle time, and crossfaded on the first track change after 15 minutes; a two-minute fallback prevents an indefinitely static environment
 - Playback motion: play and pause ease the angular velocity, with a subtle damped settle when rotation stops
 - Controls: no progress indicator, playback buttons, pointer-dependent UI, or scrolling
 
