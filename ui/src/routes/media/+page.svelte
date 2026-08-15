@@ -3,7 +3,7 @@
 	import type { SpotifyErrorResponse, SpotifySnapshot, SpotifyTrack } from '$lib/spotify';
 	import { onMount } from 'svelte';
 	import { cubicOut, sineInOut } from 'svelte/easing';
-	import { fade, fly } from 'svelte/transition';
+	import { fade } from 'svelte/transition';
 
 	const previewTrack: SpotifyTrack = {
 		id: 'preview-track',
@@ -24,6 +24,25 @@
 	let ready = $state(false);
 	let connectionProblem = $state<SpotifyErrorResponse['code'] | null>(null);
 	let lightingMode = $state(false);
+
+	function trackEnter(_node: Element) {
+		return {
+			delay: 180,
+			duration: 1100,
+			easing: cubicOut,
+			css: (t: number) =>
+				`opacity:${t};transform:translate3d(0, ${(1 - t) * 1.5}rem, 0) scale(${0.985 + t * 0.015});filter:blur(${(1 - t) * 0.5}rem)`
+		};
+	}
+
+	function trackExit(_node: Element) {
+		return {
+			duration: 650,
+			easing: sineInOut,
+			css: (t: number) =>
+				`opacity:${t};transform:translate3d(0, ${(1 - t) * -0.75}rem, 0) scale(${0.99 + t * 0.01});filter:blur(${(1 - t) * 0.35}rem)`
+		};
+	}
 
 	function previewSnapshot(mode: string): SpotifySnapshot {
 		if (mode === 'idle') {
@@ -150,7 +169,7 @@
 	<section class="track-area">
 		{#if snapshot.track}
 			{#key snapshot.track.id}
-				<div class="track-copy" in:fly={{ y: 24, duration: 1400, easing: cubicOut }}>
+				<div class="track-copy" in:trackEnter out:trackExit>
 					<h1>{snapshot.track.title}</h1>
 					<p>{snapshot.track.artists.join(', ')}</p>
 				</div>
@@ -214,6 +233,7 @@
 	}
 
 	.track-copy {
+		grid-area: 1 / 1;
 		display: grid;
 		justify-items: center;
 		gap: clamp(0.8rem, 1.8vmin, 1.5rem);

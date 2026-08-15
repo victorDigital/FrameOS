@@ -5,6 +5,7 @@
 	import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 	import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 	import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+	import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 	import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 	import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
 
@@ -23,6 +24,7 @@
 	let setEnvironmentAzimuth = $state<((degrees: number) => void) | undefined>();
 	let setEnvironmentElevation = $state<((degrees: number) => void) | undefined>();
 	let lightingControls = $state(false);
+	let visualReady = $state(false);
 	let activeEnvironmentId = $state('');
 	let environmentAzimuthDegrees = $state(0);
 	let environmentElevationDegrees = $state(90);
@@ -113,7 +115,7 @@
 			powerPreference: 'high-performance'
 		});
 		renderer.setClearColor(0x000000, 0);
-		renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+		renderer.setPixelRatio(Math.min(window.devicePixelRatio * 1.25, 2.5));
 		renderer.outputColorSpace = THREE.SRGBColorSpace;
 		renderer.toneMapping = THREE.ACESFilmicToneMapping;
 		renderer.toneMappingExposure = 0.74;
@@ -123,11 +125,16 @@
 		const camera = new THREE.PerspectiveCamera(27, 1, 0.1, 10);
 		camera.position.set(0.04, 0.035, 4.25);
 		camera.lookAt(0, 0, 0);
-		const composer = new EffectComposer(renderer);
+		const composerTarget = new THREE.WebGLRenderTarget(1, 1, {
+			samples: Math.min(4, renderer.capabilities.maxSamples)
+		});
+		const composer = new EffectComposer(renderer, composerTarget);
 		const renderPass = new RenderPass(scene, camera);
 		const fxaaPass = new ShaderPass(FXAAShader);
+		const smaaPass = new SMAAPass();
 		composer.addPass(renderPass);
 		composer.addPass(fxaaPass);
+		composer.addPass(smaaPass);
 
 		const recordMount = new THREE.Group();
 		recordMount.rotation.set(
@@ -139,10 +146,27 @@
 		const record = new THREE.Group();
 		recordMount.add(record);
 
-		const labelMaterial = new THREE.MeshBasicMaterial({ color: 0x090a0c });
-		const label = new THREE.Mesh(new THREE.CircleGeometry(0.415, 160), labelMaterial);
-		label.position.z = 0.016;
-		record.add(label);
+		const labelGeometry = new THREE.CircleGeometry(0.415, 160);
+		const labelMaterials = [
+			new THREE.MeshBasicMaterial({
+				color: 0x090a0c,
+				transparent: true,
+				opacity: 1,
+				depthWrite: false
+			}),
+			new THREE.MeshBasicMaterial({
+				color: 0x090a0c,
+				transparent: true,
+				opacity: 0,
+				depthWrite: false
+			})
+		];
+		labelMaterials.forEach((material, index) => {
+			const label = new THREE.Mesh(labelGeometry, material);
+			label.position.z = 0.015 + index * 0.001;
+			label.renderOrder = 2 + index;
+			record.add(label);
+		});
 
 		const labelEdgeMaterial = new THREE.MeshPhysicalMaterial({
 			color: 0x030405,
@@ -177,8 +201,14 @@
 		let environmentRequest = 0;
 		let activeEnvironmentRotation = 0;
 		let activeEnvironmentElevation = Math.PI / 2;
+		let environmentReady = false;
+		let modelReady = false;
+		let artworkReady = !artworkUrl;
 		let disposed = false;
 		let requestRender = () => {};
+		const updateVisualReady = () => {
+			visualReady = environmentReady && modelReady && artworkReady;
+		};
 		const requestedEnvironment = viewParameters.get('environment');
 		const enabledEnvironments = environments.filter(({ enabled }) => enabled);
 		const selectedEnvironment =
@@ -216,6 +246,8 @@
 			elevation = environment.elevation
 		) => {
 			const request = ++environmentRequest;
+			environmentReady = false;
+			visualReady = false;
 			activeEnvironmentId = environment.id;
 			activeEnvironmentRotation = rotation;
 			activeEnvironmentElevation = elevation;
@@ -235,6 +267,8 @@
 				scene.environment = texture;
 				scene.environmentIntensity = environment.intensity;
 				applyEnvironmentRotation();
+				environmentReady = true;
+				updateVisualReady();
 				requestRender();
 			});
 		};
@@ -315,24 +349,117 @@
 			record.add(vinyl);
 			record.children.unshift(record.children.pop() as THREE.Object3D);
 			sourceMaterial.dispose();
+			modelReady = true;
+			updateVisualReady();
 			requestRender();
 		});
 
 		const textureLoader = new THREE.TextureLoader();
 		textureLoader.setCrossOrigin('anonymous');
-		let artworkTexture: THREE.Texture | null = null;
+		const labelTextures: [THREE.Texture | null, THREE.Texture | null] = [null, null];
+		let activeLabelIndex = 0;
+		let currentArtworkUrl: string | null = null;
+		let artworkTransition: {
+			from: number;
+			to: number;
+			startedAt: number;
+			duration: number;
+		} | null = null;
 		let artworkRequest = 0;
 		let rotating = playing;
+		const spinRate = -(Math.PI * 2) / 12;
+		let spinVelocity = playing ? spinRate : 0;
+		let settleStartedAt = 0;
 		let frame = 0;
 		let lastFrame = performance.now();
 		const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
+		const applyLabelTexture = (index: number, texture: THREE.Texture | null) => {
+			const material = labelMaterials[index];
+			material.map = texture;
+			material.color.set(texture ? 0xffffff : 0x090a0c);
+			material.needsUpdate = true;
+		};
+
+		const finishArtworkTransition = () => {
+			if (!artworkTransition) return;
+			const { from, to } = artworkTransition;
+			labelMaterials[from].opacity = 0;
+			labelMaterials[to].opacity = 1;
+			labelTextures[from]?.dispose();
+			labelTextures[from] = null;
+			applyLabelTexture(from, null);
+			activeLabelIndex = to;
+			artworkTransition = null;
+		};
+
+		const transitionArtwork = (texture: THREE.Texture | null) => {
+			finishArtworkTransition();
+			const from = activeLabelIndex;
+			const to = 1 - from;
+			labelTextures[to]?.dispose();
+			labelTextures[to] = texture;
+			applyLabelTexture(to, texture);
+
+			if (reducedMotion.matches || !visualReady) {
+				labelMaterials[from].opacity = 0;
+				labelMaterials[to].opacity = 1;
+				labelTextures[from]?.dispose();
+				labelTextures[from] = null;
+				applyLabelTexture(from, null);
+				activeLabelIndex = to;
+			} else {
+				labelMaterials[from].opacity = 1;
+				labelMaterials[to].opacity = 0;
+				artworkTransition = { from, to, startedAt: performance.now(), duration: 1100 };
+			}
+
+			artworkReady = true;
+			updateVisualReady();
+		};
+
 		const draw = (time: number) => {
 			const delta = Math.min((time - lastFrame) / 1000, 0.1);
 			lastFrame = time;
-			if (rotating && !reducedMotion.matches) record.rotation.z -= (Math.PI * 2 * delta) / 12;
+
+			let labelAnimating = false;
+			if (artworkTransition) {
+				const progress = Math.min(
+					1,
+					(time - artworkTransition.startedAt) / artworkTransition.duration
+				);
+				const eased = progress * progress * (3 - 2 * progress);
+				labelMaterials[artworkTransition.from].opacity = 1 - eased;
+				labelMaterials[artworkTransition.to].opacity = eased;
+				if (progress === 1) finishArtworkTransition();
+				else labelAnimating = true;
+			}
+
+			const targetVelocity = rotating && !reducedMotion.matches ? spinRate : 0;
+			spinVelocity = THREE.MathUtils.damp(
+				spinVelocity,
+				targetVelocity,
+				rotating ? 2.6 : 2.2,
+				delta
+			);
+			if (Math.abs(spinVelocity) > 0.0001) record.rotation.z += spinVelocity * delta;
+
+			let settling = false;
+			if (settleStartedAt && !reducedMotion.matches) {
+				const elapsed = (time - settleStartedAt) / 1000;
+				if (elapsed < 1.8) {
+					recordMount.rotation.z = Math.sin(elapsed * 10) * 0.007 * Math.exp(-2.5 * elapsed);
+					settling = true;
+				} else {
+					recordMount.rotation.z = 0;
+					settleStartedAt = 0;
+				}
+			}
+
 			composer.render(delta);
-			frame = rotating && !reducedMotion.matches ? requestAnimationFrame(draw) : 0;
+			const spinAnimating =
+				!reducedMotion.matches && (rotating || Math.abs(spinVelocity) > 0.0005 || settling);
+			frame = spinAnimating || labelAnimating ? requestAnimationFrame(draw) : 0;
 		};
 
 		const requestFrame = () => {
@@ -343,21 +470,23 @@
 		requestRender = requestFrame;
 
 		setPlaying = (value) => {
+			if (rotating === value) return;
+			if (rotating && !value && !reducedMotion.matches) settleStartedAt = performance.now();
+			if (value) settleStartedAt = 0;
 			rotating = value;
 			requestFrame();
 		};
 
 		setArtwork = (url) => {
+			if (url === currentArtworkUrl && !artworkTransition) return;
 			const request = ++artworkRequest;
 			if (!url) {
-				artworkTexture?.dispose();
-				artworkTexture = null;
-				labelMaterial.map = null;
-				labelMaterial.color.set(0x090a0c);
-				labelMaterial.needsUpdate = true;
+				currentArtworkUrl = null;
+				transitionArtwork(null);
 				requestFrame();
 				return;
 			}
+			if (!visualReady && !labelTextures[activeLabelIndex]) artworkReady = false;
 
 			textureLoader.load(
 				url,
@@ -366,18 +495,18 @@
 						texture.dispose();
 						return;
 					}
-					artworkTexture?.dispose();
-					artworkTexture = texture;
 					texture.colorSpace = THREE.SRGBColorSpace;
 					texture.anisotropy = maxAnisotropy;
-					labelMaterial.map = texture;
-					labelMaterial.color.set(0xffffff);
-					labelMaterial.needsUpdate = true;
+					currentArtworkUrl = url;
+					transitionArtwork(texture);
 					requestFrame();
 				},
 				undefined,
 				() => {
-					if (request === artworkRequest) requestFrame();
+					if (request !== artworkRequest) return;
+					artworkReady = true;
+					updateVisualReady();
+					requestFrame();
 				}
 			);
 		};
@@ -396,7 +525,15 @@
 
 		const resizeObserver = new ResizeObserver(resize);
 		resizeObserver.observe(host);
-		const handleMotionPreference = () => requestFrame();
+		const handleMotionPreference = () => {
+			if (reducedMotion.matches) {
+				spinVelocity = 0;
+				settleStartedAt = 0;
+				recordMount.rotation.z = 0;
+				finishArtworkTransition();
+			}
+			requestFrame();
+		};
 		reducedMotion.addEventListener('change', handleMotionPreference);
 		setArtwork(artworkUrl);
 		requestFrame();
@@ -413,18 +550,19 @@
 			if (frame) cancelAnimationFrame(frame);
 			resizeObserver.disconnect();
 			reducedMotion.removeEventListener('change', handleMotionPreference);
-			artworkTexture?.dispose();
+			for (const texture of labelTextures) texture?.dispose();
 			for (const texture of modelTextures) texture.dispose();
 			modelGeometry?.dispose();
 			modelMaterial?.dispose();
 			environmentTexture?.dispose();
-			label.geometry.dispose();
+			labelGeometry.dispose();
 			labelEdge.geometry.dispose();
 			spindle.geometry.dispose();
-			labelMaterial.dispose();
+			for (const material of labelMaterials) material.dispose();
 			labelEdgeMaterial.dispose();
 			spindleMaterial.dispose();
 			fxaaPass.dispose();
+			smaaPass.dispose();
 			renderPass.dispose();
 			composer.dispose();
 			renderer.dispose();
@@ -433,7 +571,7 @@
 	});
 </script>
 
-<div class="vinyl-root">
+<div class="vinyl-root" class:ready={visualReady}>
 	<div class="vinyl-canvas" bind:this={host}></div>
 
 	{#if lightingControls}
@@ -495,6 +633,25 @@
 		position: relative;
 	}
 
+	.vinyl-canvas {
+		opacity: 0;
+		filter: blur(0.45rem);
+		transform: scale(0.985);
+		transition:
+			opacity 320ms ease,
+			filter 420ms ease,
+			transform 420ms ease;
+		will-change: opacity, filter, transform;
+	}
+
+	.vinyl-root.ready .vinyl-canvas {
+		opacity: 1;
+		filter: blur(0);
+		transform: scale(1);
+		transition-duration: 1400ms, 1700ms, 1700ms;
+		transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+	}
+
 	.vinyl-canvas :global(canvas) {
 		display: block;
 		width: 100%;
@@ -546,5 +703,14 @@
 	.lighting-controls input {
 		width: 100%;
 		accent-color: #f5f2eb;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.vinyl-canvas,
+		.vinyl-root.ready .vinyl-canvas {
+			filter: none;
+			transform: none;
+			transition-duration: 0ms;
+		}
 	}
 </style>

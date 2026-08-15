@@ -6,9 +6,11 @@
 - Preview: `/media?preview=playing`
 - Composition: full-width vinyl at the top, track and artist below, pure black background
 - Motion: continuous 12-second physically rendered record rotation, stopped record while paused, reduced-motion fallback
-- Material: textured GLB record with its original PBR maps, viewed through a slightly offset perspective camera with hardware antialiasing and a light FXAA pass
+- Material: textured GLB record with its original PBR maps, viewed through a slightly offset perspective camera with 4x multisampling, 1.25x supersampling, FXAA, and SMAA to suppress groove shimmer
 - Lighting library: Moon Lab, Glasshouse Interior, University Workshop, and Modern Bathroom form the complete production random pool with approved orientations
 - Lighting tuner: `/media?lighting=1` exposes the four production HDRIs with live azimuth and elevation controls and reproducible URL state
+- Reveal and transitions: the vinyl remains hidden until the GLB, HDRI, and initial artwork are ready; it then fades and deblurs into place, later artwork crossfades in the existing Three.js scene, and track metadata transitions with restrained movement and blur
+- Playback motion: play and pause ease the angular velocity, with a subtle damped settle when rotation stops
 - Controls: no progress indicator, playback buttons, pointer-dependent UI, or scrolling
 
 ## Responsive verification
