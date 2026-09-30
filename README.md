@@ -13,11 +13,11 @@ Deployment records:
 
 ## Custom frame pages
 
-The [`ui/`](ui/) workspace is for standalone web experiences designed specifically for display on the picture frame. These pages cover ideas that are too visual, interactive, or specialized to build comfortably as Home Assistant dashboards, such as an analog clock, digital-art gallery, or live Spotify visualizer.
+The [`ui/`](ui/) workspace is for standalone web experiences designed specifically for display on the picture frame. These pages cover ideas that are too visual, interactive, or specialized to build comfortably as Home Assistant dashboards, such as an annual-calendar digital clock, digital-art gallery, or live Spotify visualizer.
 
 The UI application is developed here but will be hosted elsewhere. The frame remains a Chromium kiosk and opens a deployed page through the existing named-screen or arbitrary-URL controls. Home Assistant continues to provide automation and page selection; it does not need to render or host these custom experiences.
 
-`ui/` contains a responsive analog clock at `/clock`, a rotating artwork gallery at `/gallery`, and a live Spotify vinyl visualizer at `/media`. Spotify credentials and user authorization stay on the hosting server; the kiosk browser receives only the current track's display metadata. The hosting platform remains unresolved.
+`ui/` contains a responsive annual-calendar digital clock at `/clock`, a rotating artwork gallery at `/gallery`, and a live Spotify vinyl visualizer at `/media`. The clock shows local 24-hour time and the current year beneath twelve aligned month columns, with one dot per day: ivory for past days, muted orange for today, and graphite for future days. Spotify credentials and user authorization stay on the hosting server; the kiosk browser receives only the current track's display metadata. The hosting platform remains unresolved.
 
 ## Intended capabilities
 

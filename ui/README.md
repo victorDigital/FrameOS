@@ -4,7 +4,7 @@ This workspace is for standalone web pages designed to be rendered full-screen o
 
 Experiences include:
 
-- An analog clock designed as a full-screen visual object.
+- An annual-calendar digital clock designed for full-screen ambient presentation.
 - A digital-art gallery with its own presentation, transitions, and media handling.
 - A live Spotify vinyl visualizer driven by server-side playback data.
 - Other ambient or information-focused pages that benefit from a dedicated web application.
@@ -26,9 +26,11 @@ The kiosk host does not serve this project. Host control, MQTT discovery, screen
 
 ## Current status
 
-The analog clock is implemented at `/clock`. It is a full-screen live clock with a black and graphite face, a rectangular perimeter, responsive numerals and ticks, and fixed-width hands whose lengths adapt to their angle and the current viewport.
+The annual-calendar clock is implemented at `/clock`. It uses a flat black background, locally bundled Geist 400 typography, and a small lower-left 24-hour `HH:mm` readout with the current year below. Twelve month columns contain exactly one dot per calendar day, including February 29 in leap years. Every column starts on the same day-1 baseline, the calendar's top margin matches its side margins, shorter months stop earlier, and the month initials share a baseline below the full 31-row field. Past days are warm ivory, today alone is muted burnt orange, and future days are dim graphite. Saturdays and Sundays use slightly dimmer shades based on their actual local weekdays; today's orange takes precedence.
 
-The clock is designed to remain balanced across portrait, landscape, square, unusually tall, and ultrawide displays. The default page remains the SvelteKit placeholder, and no hosting destination has been selected.
+The clock uses the browser's local time and calendar, updates at minute boundaries, and refreshes immediately on visibility, focus, or page restoration. It provides a screen-reader description without live announcements. The layout remains balanced across portrait, landscape, square, narrow, and ultrawide displays without scrolling. The default page remains the SvelteKit placeholder, and no hosting destination has been selected.
+
+For a deterministic visual preview, use `/clock?preview=2026-09-30T17:20`. A time-only preview such as `/clock?preview=17:20` uses today's local date. Invalid preview values fall back to the live clock; ordinary `/clock` always uses live local time.
 
 The gallery is implemented at `/gallery`. It loads a random public-domain modern painting from the Art Institute of Chicago on page load and replaces it every 30 minutes, uses the museum's IIIF image service for high-resolution delivery, and presents the current time, date, work title, date, and artist as an unobtrusive full-screen composition.
 
@@ -91,6 +93,7 @@ Useful checks:
 
 ```sh
 bun run check
+bun run test:clock
 bun run lint
 bun run build
 bun run preview
